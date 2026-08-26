@@ -1690,7 +1690,10 @@ async function loadCompareSessions(){
   state.compareSessions = (sessions||[]).map(s=>({ ...s, itemCount: counts[s.id] || 0 }));
 }
 async function openComparePicker(){
-  if(!await fetchProcessMappingEnabled()){ showMappingLockedNotice(); return; }
+  // The stage gate only restricts regular users — admins can always reach
+  // Process Mapping (e.g. to build it out ahead of turning the toggle on),
+  // so skip the DB round-trip and the lock entirely for them.
+  if(state.profile.role !== 'admin' && !await fetchProcessMappingEnabled()){ showMappingLockedNotice(); return; }
   state.comparePickerCompanyA = '';
   state.comparePickerCompanyB = '';
   state.showCompareCreateModal = false;
@@ -3101,7 +3104,7 @@ function renderAdminMappingAccess(){
   return `<div class="settings-row">
     <div>
       <div class="settings-row-title">Process Mapping access</div>
-      <div class="settings-row-desc">Controls whether users can access Process Mapping. When off, everyone — regardless of their individual view/edit permissions — sees a "not available yet" notice instead of the mapping tool.</div>
+      <div class="settings-row-desc">Controls whether non-admin users can access Process Mapping. When off, they see a "not available yet" notice instead of the mapping tool, regardless of their individual view/edit permissions. Admins always have access, on or off.</div>
     </div>
     <label class="toggle-switch">
       <input type="checkbox" ${enabled ? 'checked' : ''} onchange="toggleProcessMappingAccess(this.checked)">
