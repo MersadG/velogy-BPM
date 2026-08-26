@@ -15,6 +15,7 @@
     --gray-500: #8B87A0; --gray-700: #6B6680; --gray-800: #332E4D; --gray-900: #161326; --red: #dc2626; --red-bg:#fef2f2;
     --amber: #92400E; --amber-bg: #FFF4E0;
     --mono: 'IBM Plex Mono', Menlo, monospace;
+    --level-l2: #4F3CC9; --level-l3: #0D9488; --level-l4: #F2734F; --level-l5: #D4A72C;
   }
   *{box-sizing:border-box;}
   html{ overflow-y:scroll; scrollbar-gutter:stable; }
@@ -157,22 +158,36 @@
   .stat .n{ font-family:var(--mono); font-size:24px; font-weight:700; color:var(--gray-900); margin-top:2px; }
   .tree-process{ margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--gray-200); }
   .tree-process:last-child{ border-bottom:none; }
-  .tree-l1{ font-weight:700; color:var(--gray-900); font-size:16px; margin-bottom:6px; }
-  .tree-l2{ font-weight:700; font-size:14.5px; color:var(--gray-900); margin:8px 0 2px 16px; }
-  .tree-l3{ font-weight:600; font-size:13.5px; color:var(--gray-800); margin:2px 0 2px 32px; }
-  .tree-l4{ font-weight:500; font-size:13.5px; color:var(--gray-800); margin:2px 0 2px 48px; }
-  .tree-l5{ font-weight:500; font-style:italic; font-size:13px; color:var(--gray-700); margin:2px 0 2px 64px; }
-  .tree-l2-divider{ height:1px; background:var(--gray-200); margin:8px 16px; }
-  .tree-chevron{ display:inline-block; width:14px; color:var(--gray-400); cursor:pointer; user-select:none; }
+  .tree-l1{ font-weight:700; color:var(--gray-900); font-size:16px; margin:0 0 6px; }
+  /* Depth is signaled two ways at once: a per-level left indent (~22px/level)
+     plus a thin colored border-left as a secondary accent stripe — never a
+     full-row background, so it stays out of the way of the text itself.
+     Font-weight/color still carries the primary hierarchy signal, going
+     progressively lighter/less bold from L2 down to L5. */
+  .tree-l2{ font-weight:700; font-size:14.5px; color:var(--gray-900);
+    margin:16px 0 0 22px; padding:8px 0 8px 10px; border-left:3px solid var(--level-l2); border-radius:0 4px 4px 0; }
+  .tree-l3{ font-weight:600; font-size:13.5px; color:var(--gray-800);
+    margin:0 0 0 44px; padding:8px 0 8px 10px; border-left:3px solid var(--level-l3); border-radius:0 4px 4px 0; }
+  .tree-l4{ font-weight:500; font-size:13.5px; color:var(--gray-700);
+    margin:0 0 0 66px; padding:8px 0 8px 10px; border-left:3px solid var(--level-l4); border-radius:0 4px 4px 0; }
+  .tree-l5{ font-weight:500; font-style:italic; font-size:13px; color:var(--gray-500);
+    margin:0 0 0 88px; padding:8px 0 8px 10px; border-left:3px solid var(--level-l5); border-radius:0 4px 4px 0; }
+  .tree-chevron{ display:inline-block; width:14px; margin-right:4px; color:var(--gray-400); cursor:pointer; user-select:none; }
   .tree-summary{ color:var(--gray-400); font-weight:400; font-size:0.9em; }
   /* One wrapper per contiguous highlighted run, full width edge-to-edge
      (no horizontal margin/padding of its own) so its width always matches
      .tree-process's content box exactly, same as every other row — only
      its height varies with how many lines it contains. Children inside
      keep their own normal .tree-lN margin-left untouched, so nesting them
-     in this wrapper can never affect their indentation. */
+     in this wrapper can never affect their indentation. This is the ONLY
+     background used in the tree — it marks the actively-selected editing
+     scope, never mere nesting depth (that's the indent + border-left's job). */
   .tree-highlight-block{ background:var(--gray-100); border-radius:8px; margin:2px 0; }
+  .tree-l2:hover, .tree-l3:hover, .tree-l4:hover{ background:var(--gray-50); }
   .tree-empty{ text-align:center; color:var(--gray-400); font-size:13.5px; padding:40px 10px; line-height:1.7; }
+  .tree-legend{ display:flex; flex-wrap:wrap; gap:12px 18px; margin-top:16px; padding-top:12px; border-top:1px solid var(--gray-200); }
+  .tree-legend-item{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--gray-500); font-weight:600; }
+  .tree-legend-swatch{ width:10px; height:10px; border-radius:2px; flex-shrink:0; }
 
   .dash-list{ display:flex; flex-direction:column; gap:10px; }
   .dash-item{ background:#fff; border:1px solid var(--gray-200); border-radius:12px; padding:14px 16px;
@@ -3209,6 +3224,12 @@ function renderEditor(){
         <div class="card-hint" style="margin-bottom:0;">Live preview</div>
         <div class="stats" id="stats"></div>
         <div id="treeBody"></div>
+        <div class="tree-legend">
+          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l2);"></span>L2 · Sub-process</div>
+          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l3);"></span>L3 · Step</div>
+          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l4);"></span>L4 · Task</div>
+          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l5);"></span>L5 · Work instruction</div>
+        </div>
       </div>
     </div>
   </div>`;
@@ -3502,7 +3523,7 @@ function updateEditorTree(){
   if(p.l1_name){
     h += `<div class="tree-process"><div class="tree-l1">${escapeHtml(p.l1_name)}</div>`;
     const namedSubprocesses = p.subprocesses.filter(sp=>sp.name.trim());
-    namedSubprocesses.forEach((sp, spIdx)=>{
+    namedSubprocesses.forEach(sp=>{
       const spOn = highlightSpId === sp.id;
       const spIsSelected = !!(selSp && selSp.id === sp.id);
       const namedSteps = sp.steps.filter(st=>st.text.trim());
@@ -3529,7 +3550,6 @@ function updateEditorTree(){
         });
       }
       closeGroup();
-      if(spIdx < namedSubprocesses.length-1) h += `<div class="tree-l2-divider"></div>`;
     });
     h += `</div>`;
   }
