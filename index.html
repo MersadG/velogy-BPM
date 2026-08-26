@@ -98,6 +98,7 @@
   .row-input input{ flex:1; }
   .input-hint{ font-size:11.5px; color:var(--gray-400); font-style:italic; margin:-4px 0 8px 2px; }
   .input-hint:empty{ display:none; }
+  .input-hint.error{ color:var(--red); font-style:normal; font-weight:600; }
   .icon-btn{ background:none; border:none; color:var(--red); font-size:15px; cursor:pointer; width:26px; flex-shrink:0; }
   /* Quiet circular-outline "?" affordance, with a custom-styled tooltip
      (card-like: white bg, soft shadow, rounded corners) replacing the
@@ -732,14 +733,18 @@ function reportSaveResult(error, data){
   }
 }
 function wordCount(text){ return (text||'').trim().split(/\s+/).filter(Boolean).length; }
-function updateWordHint(hintId, text, threshold, message){
+function anyOverWordLimit(items, field, limit){ return items.some(it => wordCount(it[field]) > limit); }
+function updateWordHint(hintId, text, limit, message){
   const el = document.getElementById(hintId);
-  if(el) el.textContent = wordCount(text) > threshold ? message : '';
+  if(!el) return;
+  const over = wordCount(text) > limit;
+  el.textContent = over ? message : '';
+  el.classList.toggle('error', over);
 }
 function onSubName(spId, v){
   findSp(spId).name = v; updateEditorTree();
-  refreshSaveButton('l2-save-btn', state.editorProcess.subprocesses.some(s=>s.name.trim()));
-  updateWordHint('sub-hint-'+spId, v, 4, 'Keep it short — aim for a noun phrase');
+  updateWordHint('sub-hint-'+spId, v, 5, 'Keep it short — max 5 words');
+  refreshSaveButton('l2-save-btn', state.editorProcess.subprocesses.some(s=>s.name.trim()) && !anyOverWordLimit(state.editorProcess.subprocesses, 'name', 5));
   debounced('sp-'+spId, async ()=>{
     const { data, error } = await sb.from('subprocesses').update({ name:v }).eq('id', spId).select();
     reportSaveResult(error, data);
@@ -747,8 +752,8 @@ function onSubName(spId, v){
 }
 function onStepText(spId, stepId, v){
   findStep(spId, stepId).text = v; updateEditorTree();
-  refreshSaveButton('l3-save-btn', findSp(spId).steps.some(s=>s.text.trim()));
   updateWordHint('step-hint-'+stepId, v, 6, 'Keep it short — aim for a single activity');
+  refreshSaveButton('l3-save-btn', findSp(spId).steps.some(s=>s.text.trim()) && !anyOverWordLimit(findSp(spId).steps, 'text', 6));
   debounced('step-'+stepId, async ()=>{
     const { data, error } = await sb.from('steps').update({ text:v }).eq('id', stepId).select();
     reportSaveResult(error, data);
@@ -789,6 +794,7 @@ async function removeSubprocess(spId){
 }
 async function lockL2(){
   if(!state.editorProcess.subprocesses.some(s=>s.name.trim())) return;
+  if(anyOverWordLimit(state.editorProcess.subprocesses, 'name', 5)) return;
   await sb.from('processes').update({ l2_locked:true }).eq('id', state.editorProcess.id);
   state.editorProcess.l2_locked = true;
   if(!state.editorSelectedSpId && state.editorProcess.subprocesses.length>0){
@@ -819,6 +825,7 @@ async function removeStep(spId, stepId){
 async function lockL3ForSp(spId){
   const sp = findSp(spId);
   if(!sp.steps.some(s=>s.text.trim())) return;
+  if(anyOverWordLimit(sp.steps, 'text', 6)) return;
   const { error } = await sb.from('subprocesses').update({ l3_locked:true }).eq('id', spId);
   if(error){ showError(error.message); return; }
   sp.l3_locked = true;
@@ -2213,7 +2220,7 @@ function drillIntoTargetItem(targetItemId){
   const level = compareCurrentLevel();
   if(level === 'l5') return;
   const item = state.compareTargetItems.find(t=>t.id===targetItemId);
-  if(!item || (!item.source_item_a_id && !item.source_item_b_id)) return;
+  if(!item || !isTargetItemDrillable(item)) return;
   state.comparePath.push({ level, targetItem: item });
   resetDrillUiState();
   render();
@@ -3296,7 +3303,7 @@ function renderEditorLeftPanel(){
           <input type="text" placeholder="e.g. Order management" value="${escapeHtml(sp.name)}" oninput="onSubName('${sp.id}', this.value)">
           <button class="icon-btn" onclick="removeSubprocess('${sp.id}')">✕</button>
         </div>
-        <div class="input-hint" id="sub-hint-${sp.id}">${wordCount(sp.name) > 4 ? 'Keep it short — aim for a noun phrase' : ''}</div>`;
+        <div class="input-hint ${wordCount(sp.name) > 5 ? 'error' : ''}" id="sub-hint-${sp.id}">${wordCount(sp.name) > 5 ? 'Keep it short — max 5 words' : ''}</div>`;
       }
     });
     if(!readOnly) html += `<button class="link-btn" onclick="addSubprocess()">+ add sub-process</button>`;
@@ -3313,7 +3320,7 @@ function renderEditorLeftPanel(){
   if(!readOnly){
     html += p.l2_locked
       ? renderSavedRow('unlockL2()')
-      : `<button id="l2-save-btn" class="lock-btn" ${!p.subprocesses.some(s=>s.name.trim()) ? 'disabled':''} onclick="lockL2()">Save</button>`;
+      : `<button id="l2-save-btn" class="lock-btn" ${(!p.subprocesses.some(s=>s.name.trim()) || anyOverWordLimit(p.subprocesses, 'name', 5)) ? 'disabled':''} onclick="lockL2()">Save</button>`;
   }
   html += `</div>`;
 
@@ -3336,13 +3343,13 @@ function renderEditorLeftPanel(){
             <input type="text" placeholder="e.g. Create sales order" value="${escapeHtml(st.text)}" oninput="onStepText('${selSp.id}','${st.id}', this.value)">
             <button class="icon-btn" onclick="removeStep('${selSp.id}','${st.id}')">✕</button>
           </div>
-          <div class="input-hint" id="step-hint-${st.id}">${wordCount(st.text) > 6 ? 'Keep it short — aim for a single activity' : ''}</div>`;
+          <div class="input-hint ${wordCount(st.text) > 6 ? 'error' : ''}" id="step-hint-${st.id}">${wordCount(st.text) > 6 ? 'Keep it short — aim for a single activity' : ''}</div>`;
         }
       });
       if(!readOnly){
         html += `<button class="link-btn" onclick="addStep('${selSp.id}')">+ add step</button>`;
         const hasAnyStep = selSp.steps.some(s=>s.text.trim());
-        html += `<button id="l3-save-btn" class="lock-btn" ${!hasAnyStep ? 'disabled':''} onclick="lockL3ForSp('${selSp.id}')">Save</button>`;
+        html += `<button id="l3-save-btn" class="lock-btn" ${(!hasAnyStep || anyOverWordLimit(selSp.steps, 'text', 6)) ? 'disabled':''} onclick="lockL3ForSp('${selSp.id}')">Save</button>`;
       }
     } else {
       html += `<div class="card-desc" style="opacity:.5;">Click a step to work on its tasks in L4.</div>`;
