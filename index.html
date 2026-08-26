@@ -191,9 +191,19 @@
   table.admin-table th{ text-align:left; font-size:11.5px; color:var(--gray-500); text-transform:uppercase;
     padding:8px 10px; border-bottom:1px solid var(--gray-200); }
   table.admin-table td{ padding:8px 10px; border-bottom:1px solid var(--gray-100); vertical-align:middle; }
-  .tabs{ display:flex; gap:6px; margin-bottom:16px; border-bottom:1px solid var(--gray-200); }
+  .tabs{ display:flex; gap:6px; margin-bottom:16px; border-bottom:1px solid var(--gray-200); flex-wrap:wrap; }
   .tab{ padding:9px 14px; font-size:13.5px; font-weight:600; color:var(--gray-500); cursor:pointer; border-bottom:2px solid transparent; }
   .tab.active{ color:var(--violet); border-bottom-color:var(--violet); }
+  .settings-row{ display:flex; align-items:flex-start; justify-content:space-between; gap:20px; max-width:640px; padding:4px 0; }
+  .settings-row-title{ font-weight:700; font-size:14.5px; color:var(--gray-900); margin-bottom:4px; }
+  .settings-row-desc{ font-size:12.5px; color:var(--gray-500); line-height:1.5; }
+  .toggle-switch{ position:relative; display:inline-block; width:42px; height:24px; flex-shrink:0; cursor:pointer; }
+  .toggle-switch input{ position:absolute; opacity:0; width:100%; height:100%; margin:0; cursor:pointer; }
+  .toggle-track{ position:absolute; inset:0; background:var(--gray-400); border-radius:999px; transition:background-color .15s ease; pointer-events:none; }
+  .toggle-track::before{ content:''; position:absolute; width:18px; height:18px; left:3px; top:3px; background:#fff; border-radius:50%;
+    transition:transform .15s ease; box-shadow:0 1px 2px rgba(20,15,50,.25); }
+  .toggle-switch input:checked + .toggle-track{ background:var(--violet); }
+  .toggle-switch input:checked + .toggle-track::before{ transform:translateX(18px); }
   .inline-form{ display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
   .inline-form input,.inline-form select{ width:auto; flex:1; min-width:140px; }
 
@@ -384,6 +394,7 @@ let state = {
   compareSourceChildrenB: new Set(),
   compareTargetChildParents: new Set(),
   compareChildCompletions: new Set(),
+  processMappingEnabled: false,
   authError: ''
 };
 
@@ -470,6 +481,34 @@ function toast(msg){
   t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._h); toast._h = setTimeout(()=> t.classList.remove('show'), 2400);
 }
+
+/* ================= PROCESS MAPPING STAGE GATE ================= */
+// A single global switch (app_settings.process_mapping_enabled), not a
+// per-user/per-company permission — read fresh from the DB on every attempt
+// to enter Process Mapping so a change an admin just made takes effect for
+// everyone immediately, without needing a realtime subscription.
+async function fetchProcessMappingEnabled(){
+  const { data, error } = await sb.from('app_settings').select('value').eq('key','process_mapping_enabled').maybeSingle();
+  state.processMappingEnabled = error ? false : !!(data && data.value);
+  return state.processMappingEnabled;
+}
+function showMappingLockedNotice(){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.innerHTML = `<h3>Process Mapping isn't available yet</h3>
+    <p class="card-hint" style="margin:-6px 0 20px;">This stage will be enabled once process collection is complete.</p>`;
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'full-btn';
+  closeBtn.textContent = 'Got it';
+  modal.appendChild(closeBtn);
+  overlay.appendChild(modal);
+  function finish(){ overlay.remove(); }
+  overlay.addEventListener('click', e=>{ if(e.target === overlay) finish(); });
+  closeBtn.addEventListener('click', finish);
+  document.body.appendChild(overlay);
+}
 const debounceTimers = {};
 function debounced(key, fn, delay=700){
   clearTimeout(debounceTimers[key]);
@@ -549,6 +588,7 @@ async function doSignOut(){
     comparePickerCompanyA:'', comparePickerCompanyB:'', showCompareCreateModal:false, compareSessions:[], expandedCompareSessionId:null, compareSession:null, comparePath:[], compareItemsA:[], compareItemsB:[],
     compareTargetItems:[], compareBuildCompletion:null,
     compareSourceChildrenA:new Set(), compareSourceChildrenB:new Set(), compareTargetChildParents:new Set(), compareChildCompletions:new Set(),
+    processMappingEnabled:false,
     authError:'' };
   render();
 }
@@ -1006,6 +1046,18 @@ async function loadAdminData(){
 
   const { data: memberRows } = await sb.from('group_members').select('id, group_id, profile_id');
   state.adminGroupMembers = memberRows || [];
+
+  await fetchProcessMappingEnabled();
+}
+async function toggleProcessMappingAccess(nextValue){
+  const before = state.processMappingEnabled;
+  const { error } = await sb.from('app_settings')
+    .update({ value: nextValue, updated_at: new Date().toISOString(), updated_by: state.profile.id })
+    .eq('key', 'process_mapping_enabled');
+  if(error){ showError(error.message); render(); return; }
+  await logAudit(null, 'process_mapping_toggled', before, nextValue);
+  toast(nextValue ? 'Process Mapping enabled.' : 'Process Mapping disabled.');
+  await loadAdminData(); render();
 }
 async function loadAdminStatistics(){
   state.adminStatsLoading = true;
@@ -1637,7 +1689,8 @@ async function loadCompareSessions(){
   (itemRows||[]).forEach(r=>{ counts[r.session_id] = (counts[r.session_id]||0) + 1; });
   state.compareSessions = (sessions||[]).map(s=>({ ...s, itemCount: counts[s.id] || 0 }));
 }
-function openComparePicker(){
+async function openComparePicker(){
+  if(!await fetchProcessMappingEnabled()){ showMappingLockedNotice(); return; }
   state.comparePickerCompanyA = '';
   state.comparePickerCompanyB = '';
   state.showCompareCreateModal = false;
@@ -2819,6 +2872,7 @@ function renderAdmin(){
         <div class="tab ${state.adminTab==='groups'?'active':''}" onclick="setAdminTab('groups')">Groups</div>
         <div class="tab ${state.adminTab==='audit'?'active':''}" onclick="setAdminTab('audit')">Audit Log</div>
         <div class="tab ${state.adminTab==='stats'?'active':''}" onclick="setAdminTab('stats')">Statistics</div>
+        <div class="tab ${state.adminTab==='mapping-access'?'active':''}" onclick="setAdminTab('mapping-access')">Process Mapping stage access</div>
       </div>
       ${state.adminTab==='pending' ? renderAdminPending() : ''}
       ${state.adminTab==='users' ? renderAdminUsers() : ''}
@@ -2826,6 +2880,7 @@ function renderAdmin(){
       ${state.adminTab==='groups' ? renderAdminGroups() : ''}
       ${state.adminTab==='audit' ? renderAdminAuditLog() : ''}
       ${state.adminTab==='stats' ? renderAdminStatistics() : ''}
+      ${state.adminTab==='mapping-access' ? renderAdminMappingAccess() : ''}
     </div>
   </div>
   ${state.groupMembersModalFor ? renderGroupMembersModal() : ''}`;
@@ -3023,7 +3078,8 @@ function renderAdminAuditLog(){
     company_access_granted: 'Company access granted/changed',
     company_access_revoked: 'Company access revoked',
     process_access_granted: 'Mega-cycle access granted/changed',
-    process_access_revoked: 'Mega-cycle access revoked'
+    process_access_revoked: 'Mega-cycle access revoked',
+    process_mapping_toggled: 'Process Mapping access toggled'
   };
   return `<table class="admin-table"><thead><tr>
     <th>When</th><th>Actor</th><th>Target</th><th>Action</th><th>Change</th>
@@ -3038,6 +3094,20 @@ function renderAdminAuditLog(){
     </tr>
   `).join('')}
   </tbody></table>`;
+}
+/* ---------- Process Mapping stage access tab ---------- */
+function renderAdminMappingAccess(){
+  const enabled = !!state.processMappingEnabled;
+  return `<div class="settings-row">
+    <div>
+      <div class="settings-row-title">Process Mapping access</div>
+      <div class="settings-row-desc">Controls whether users can access Process Mapping. When off, everyone — regardless of their individual view/edit permissions — sees a "not available yet" notice instead of the mapping tool.</div>
+    </div>
+    <label class="toggle-switch">
+      <input type="checkbox" ${enabled ? 'checked' : ''} onchange="toggleProcessMappingAccess(this.checked)">
+      <span class="toggle-track"></span>
+    </label>
+  </div>`;
 }
 /* ---------- Statistics tab ---------- */
 function renderAdminStatistics(){
