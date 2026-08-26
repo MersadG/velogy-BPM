@@ -174,20 +174,8 @@
     margin:0 0 0 88px; padding:8px 0 8px 10px; border-left:3px solid var(--level-l5); border-radius:0 4px 4px 0; }
   .tree-chevron{ display:inline-block; width:14px; margin-right:4px; color:var(--gray-400); cursor:pointer; user-select:none; }
   .tree-summary{ color:var(--gray-400); font-weight:400; font-size:0.9em; }
-  /* One wrapper per contiguous highlighted run, full width edge-to-edge
-     (no horizontal margin/padding of its own) so its width always matches
-     .tree-process's content box exactly, same as every other row — only
-     its height varies with how many lines it contains. Children inside
-     keep their own normal .tree-lN margin-left untouched, so nesting them
-     in this wrapper can never affect their indentation. This is the ONLY
-     background used in the tree — it marks the actively-selected editing
-     scope, never mere nesting depth (that's the indent + border-left's job). */
-  .tree-highlight-block{ background:var(--gray-100); border-radius:8px; margin:2px 0; }
   .tree-l2:hover, .tree-l3:hover, .tree-l4:hover{ background:var(--gray-50); }
   .tree-empty{ text-align:center; color:var(--gray-400); font-size:13.5px; padding:40px 10px; line-height:1.7; }
-  .tree-legend{ display:flex; flex-wrap:wrap; gap:12px 18px; margin-top:16px; padding-top:12px; border-top:1px solid var(--gray-200); }
-  .tree-legend-item{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--gray-500); font-weight:600; }
-  .tree-legend-swatch{ width:10px; height:10px; border-radius:2px; flex-shrink:0; }
 
   .dash-list{ display:flex; flex-direction:column; gap:10px; }
   .dash-item{ background:#fff; border:1px solid var(--gray-200); border-radius:12px; padding:14px 16px;
@@ -3224,12 +3212,6 @@ function renderEditor(){
         <div class="card-hint" style="margin-bottom:0;">Live preview</div>
         <div class="stats" id="stats"></div>
         <div id="treeBody"></div>
-        <div class="tree-legend">
-          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l2);"></span>L2 · Sub-process</div>
-          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l3);"></span>L3 · Step</div>
-          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l4);"></span>L4 · Task</div>
-          <div class="tree-legend-item"><span class="tree-legend-swatch" style="background:var(--level-l5);"></span>L5 · Work instruction</div>
-        </div>
       </div>
     </div>
   </div>`;
@@ -3463,38 +3445,27 @@ function updateEditorTree(){
   const l4c = p.subprocesses.reduce((n,s)=> n + s.steps.reduce((m,st)=> m + st.tasks.filter(t=>t.text.trim()).length, 0), 0);
   const l5c = p.subprocesses.reduce((n,s)=> n + s.steps.reduce((m,st)=> m + st.tasks.reduce((k,t)=> k + t.work_instructions.filter(w=>w.text.trim()).length, 0), 0), 0);
   const statsEl = document.getElementById('stats');
+  // Each card's top accent + label color echoes that level's tree border-left
+  // color below, so the level→color mapping is shown once, here, instead of
+  // in a separate legend.
   if(statsEl) statsEl.innerHTML = `
-    <div class="stat"><div class="l">L1</div><div class="n">${l1c}</div></div>
-    <div class="stat"><div class="l">L2</div><div class="n">${l2c}</div></div>
-    <div class="stat"><div class="l">L3</div><div class="n">${l3c}</div></div>
-    <div class="stat"><div class="l">L4</div><div class="n">${l4c}</div></div>
-    <div class="stat"><div class="l">L5</div><div class="n">${l5c}</div></div>`;
+    <div class="stat" style="border-top:3px solid var(--gray-400);"><div class="l" style="color:var(--gray-500);">L1</div><div class="n">${l1c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--level-l2);"><div class="l" style="color:var(--level-l2);">L2</div><div class="n">${l2c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--level-l3);"><div class="l" style="color:var(--level-l3);">L3</div><div class="n">${l3c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--level-l4);"><div class="l" style="color:var(--level-l4);">L4</div><div class="n">${l4c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--level-l5);"><div class="l" style="color:var(--level-l5);">L5</div><div class="n">${l5c}</div></div>`;
 
-  // The active editing scope is the deepest currently-selected item (mirrors
-  // renderEditorLeftPanel's own selSp/selStep/selTask resolution). Everything
-  // nested under it is also part of what's "currently being worked on", so
-  // the highlight cascades down through its whole subtree — but never
-  // upward to its parents/siblings, since those aren't part of this scope.
+  // selSp/selStep/selTask mirror renderEditorLeftPanel's own resolution and
+  // drive shouldExpand below — they reveal the ancestor chain down to
+  // whatever's currently selected on the left, but the tree itself no
+  // longer highlights that selection; the left panel's own "Currently
+  // selected" state is enough.
   const selSp = p.l2_locked ? (p.subprocesses.find(s=>s.id===state.editorSelectedSpId) || null) : null;
   const selStep = (selSp && selSp.l3_locked) ? (selSp.steps.find(s=>s.id===state.editorSelectedStepId) || null) : null;
   const selTask = (selStep && selStep.l4_locked) ? (selStep.tasks.find(t=>t.id===state.editorSelectedTaskId) || null) : null;
-  let highlightSpId = null, highlightStepId = null, highlightTaskId = null;
-  if(selTask){ highlightTaskId = selTask.id; }
-  else if(selStep){ highlightStepId = selStep.id; }
-  else if(selSp){ highlightSpId = selSp.id; }
 
-  // The highlighted run is wrapped in one full-width, zero-horizontal-margin
-  // box — its width is therefore always identical to a plain row's (both
-  // are unconstrained block children of .tree-process), only its height
-  // changes as lines join/leave the wrapper. Children keep rendering with
-  // their own normal .tree-lN margin-left, completely untouched by the
-  // wrapper, so nesting them here can never affect indentation.
   let h = '';
-  let groupOpen = false;
-  function closeGroup(){ if(groupOpen){ h += `</div>`; groupOpen = false; } }
-  function emitLine(level, isOn, innerHtml){
-    if(isOn && !groupOpen){ h += `<div class="tree-highlight-block">`; groupOpen = true; }
-    else if(!isOn){ closeGroup(); }
+  function emitLine(level, innerHtml){
     h += `<div class="tree-l${level}">${innerHtml}</div>`;
   }
   // A childless node renders as a plain, non-collapsible line — no chevron,
@@ -3508,15 +3479,15 @@ function updateEditorTree(){
   // its steps, but every step still starts collapsed until picked itself,
   // and so on down to L4 — one level opens at a time, nothing opens two
   // levels down in one jump.
-  function collapsibleLine(level, id, isOn, shouldExpand, text, childCount, childWord){
+  function collapsibleLine(level, id, shouldExpand, text, childCount, childWord){
     if(childCount===0){
-      emitLine(level, isOn, escapeHtml(text));
+      emitLine(level, escapeHtml(text));
       return true;
     }
     const expanded = shouldExpand || state.editorTreeExpanded.has(id);
     const chevron = `<span class="tree-chevron" onclick="toggleTreeNode('${id}')">${expanded?'▾':'▸'}</span>`;
     const summary = expanded ? '' : `<span class="tree-summary"> · ${childCount} ${childCount===1?childWord:childWord+'s'}</span>`;
-    emitLine(level, isOn, `${chevron}${escapeHtml(text)}${summary}`);
+    emitLine(level, `${chevron}${escapeHtml(text)}${summary}`);
     return expanded;
   }
 
@@ -3524,32 +3495,28 @@ function updateEditorTree(){
     h += `<div class="tree-process"><div class="tree-l1">${escapeHtml(p.l1_name)}</div>`;
     const namedSubprocesses = p.subprocesses.filter(sp=>sp.name.trim());
     namedSubprocesses.forEach(sp=>{
-      const spOn = highlightSpId === sp.id;
       const spIsSelected = !!(selSp && selSp.id === sp.id);
       const namedSteps = sp.steps.filter(st=>st.text.trim());
-      const spExpanded = collapsibleLine(2, sp.id, spOn, spIsSelected, sp.name, namedSteps.length, 'step');
+      const spExpanded = collapsibleLine(2, sp.id, spIsSelected, sp.name, namedSteps.length, 'step');
       if(spExpanded){
         namedSteps.forEach(st=>{
-          const stepOn = spOn || highlightStepId === st.id;
           const stepIsSelected = !!(selStep && selStep.id === st.id);
           const namedTasks = st.tasks.filter(t=>t.text.trim());
-          const stepExpanded = collapsibleLine(3, st.id, stepOn, stepIsSelected, st.text, namedTasks.length, 'task');
+          const stepExpanded = collapsibleLine(3, st.id, stepIsSelected, st.text, namedTasks.length, 'task');
           if(stepExpanded){
             namedTasks.forEach(task=>{
-              const taskOn = stepOn || highlightTaskId === task.id;
               const taskIsSelected = !!(selTask && selTask.id === task.id);
               const namedWIs = task.work_instructions.filter(w=>w.text.trim());
-              const taskExpanded = collapsibleLine(4, task.id, taskOn, taskIsSelected, task.text, namedWIs.length, 'work instruction');
+              const taskExpanded = collapsibleLine(4, task.id, taskIsSelected, task.text, namedWIs.length, 'work instruction');
               if(taskExpanded){
                 namedWIs.forEach(wi=>{
-                  emitLine(5, taskOn, escapeHtml(wi.text));
+                  emitLine(5, escapeHtml(wi.text));
                 });
               }
             });
           }
         });
       }
-      closeGroup();
     });
     h += `</div>`;
   }
