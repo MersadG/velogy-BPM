@@ -3566,25 +3566,35 @@ function updateEditorTree(){
     h += `<div class="tree-l${level}">${innerHtml}</div>`;
   }
   // A childless node renders as a plain, non-collapsible line — no chevron,
-  // no summary, nothing to hide (though it can still take a labelOnClick).
-  // A node WITH children defaults to `forceOpen` (true for every node
-  // nested under the one L2 whose accordion is currently open, all the way
-  // down to L5 in a single jump) unless the admin has explicitly clicked
-  // ITS chevron — editorTreeOverrides then holds that node's own
-  // true/false regardless of what the accordion wants, so a manual click
-  // always visibly flips that single node even while its ancestor's
-  // accordion is forcing everything else open. The override persists
-  // untouched when the accordion moves to a different L2 (only cleared by
-  // opening a fresh process), so it's remembered if this L2 reopens later.
-  function collapsibleLine(level, id, forceOpen, text, childCount, childWord, labelOnClick){
-    const label = labelOnClick ? `<span class="tree-label" onclick="${labelOnClick}">${escapeHtml(text)}</span>` : escapeHtml(text);
+  // no summary, nothing to hide (though it can still take an
+  // accordionOnClick). For an L2 row, accordionOnClick is passed and its
+  // chevron AND its label both drive the single-open accordion — there's
+  // no separate per-node override at that level, since "does this L2 show
+  // its children" is exactly what the accordion already controls; having
+  // the chevron mean something else there just orphans a row from the
+  // left panel's selection. For L3/L4 (no accordionOnClick), the chevron
+  // is a plain manual override instead: editorTreeOverrides holds that
+  // node's own true/false regardless of what its open L2 ancestor wants,
+  // so a manual click always visibly flips that single node even while
+  // the accordion is forcing everything else open, and it persists
+  // untouched when the accordion moves elsewhere (only cleared by opening
+  // a fresh process) — remembered if this branch is shown again later.
+  function collapsibleLine(level, id, forceOpen, text, childCount, childWord, accordionOnClick){
+    const label = accordionOnClick ? `<span class="tree-label" onclick="${accordionOnClick}">${escapeHtml(text)}</span>` : escapeHtml(text);
     if(childCount===0){
       emitLine(level, label);
       return true;
     }
-    const override = state.editorTreeOverrides.get(id);
-    const expanded = override===undefined ? forceOpen : override;
-    const chevron = `<span class="tree-chevron" onclick="toggleTreeNode('${id}', ${expanded})">${expanded?'▾':'▸'}</span>`;
+    let expanded, chevronOnClick;
+    if(accordionOnClick){
+      expanded = forceOpen;
+      chevronOnClick = accordionOnClick;
+    } else {
+      const override = state.editorTreeOverrides.get(id);
+      expanded = override===undefined ? forceOpen : override;
+      chevronOnClick = `toggleTreeNode('${id}', ${expanded})`;
+    }
+    const chevron = `<span class="tree-chevron" onclick="${chevronOnClick}">${expanded?'▾':'▸'}</span>`;
     const summary = expanded ? '' : `<span class="tree-summary"> · ${childCount} ${childCount===1?childWord:childWord+'s'}</span>`;
     emitLine(level, `${chevron}${label}${summary}`);
     return expanded;
