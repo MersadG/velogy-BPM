@@ -23,7 +23,7 @@
        unmistakable even as a thin 3px stripe — a pure single-hue fade
        reads as "which one was this again?" once you're past two steps. */
     --stat-l1: #1E3A8A;
-    --level-l2: #4338CA; --level-l3: #0E7490; --level-l4: #0EA5E9; --level-l5: #38BDF8;
+    --level-l2: #4338CA; --level-l3: #0E7490; --level-l4: #0EA5E9; --level-l5: #60A5FA;
   }
   *{box-sizing:border-box;}
   html{ overflow-y:scroll; scrollbar-gutter:stable; }
@@ -184,6 +184,13 @@
   .tree-chevron{ display:inline-block; width:14px; margin-right:4px; color:var(--gray-400); cursor:pointer; user-select:none; }
   .tree-summary{ color:var(--gray-400); font-weight:400; font-size:0.9em; }
   .tree-l2:hover, .tree-l3:hover, .tree-l4:hover{ background:var(--gray-50); }
+  .tree-label{ cursor:pointer; }
+  /* Marks the one open L2's row plus its whole visible subtree — background
+     only, no border or text-color change, so it doesn't compete with the
+     indentation/accent-stripe hierarchy cues. Vertical margin collapses
+     through into the first child's own .tree-l2 margin-top, so wrapping a
+     row here doesn't add any extra gap above the group. */
+  .tree-highlight-block{ background:var(--gray-100); border-radius:8px; margin:2px 0; }
   .tree-empty{ text-align:center; color:var(--gray-400); font-size:13.5px; padding:40px 10px; line-height:1.7; }
 
   .dash-list{ display:flex; flex-direction:column; gap:10px; }
@@ -716,11 +723,14 @@ async function openEditor(processId){
     });
   });
   state.editorProcess = sortTree(data);
-  state.editorSelectedSpId = (data.l2_locked && data.subprocesses.length>0) ? data.subprocesses[0].id : null;
+  // Nothing selected on a fresh open: the left panel starts on its "click a
+  // sub-process" placeholder and the tree's accordion starts fully
+  // collapsed (all L2 rows, nothing below) — both read this same id.
+  state.editorSelectedSpId = null;
   state.editorSelectedStepId = null;
   state.editorSelectedTaskId = null;
   state.editingMegaCycle = false;
-  state.editorTreeExpanded = new Set();
+  state.editorTreeOverrides = new Map();
   const { data: siblings } = await sb.from('processes').select('id, l1_name').eq('company_id', data.company_id).order('l1_name');
   state.editorSiblingProcesses = siblings || [];
   const { data: canEdit, error: canEditError } = await sb.rpc('can_edit', { target_company: data.company_id, target_process: data.id });
@@ -3543,39 +3553,40 @@ function updateEditorTree(){
     <div class="stat" style="border-top:3px solid var(--level-l4);"><div class="l" style="color:var(--level-l4);">L4</div><div class="n">${l4c}</div></div>
     <div class="stat" style="border-top:3px solid var(--level-l5);"><div class="l" style="color:var(--level-l5);">L5</div><div class="n">${l5c}</div></div>`;
 
-  // selSp/selStep/selTask mirror renderEditorLeftPanel's own resolution and
-  // drive shouldExpand below — they reveal the ancestor chain down to
-  // whatever's currently selected on the left, but the tree itself no
-  // longer highlights that selection; the left panel's own "Currently
-  // selected" state is enough.
-  const selSp = p.l2_locked ? (p.subprocesses.find(s=>s.id===state.editorSelectedSpId) || null) : null;
-  const selStep = (selSp && selSp.l3_locked) ? (selSp.steps.find(s=>s.id===state.editorSelectedStepId) || null) : null;
-  const selTask = (selStep && selStep.l4_locked) ? (selStep.tasks.find(t=>t.id===state.editorSelectedTaskId) || null) : null;
+  // Accordion: state.editorSelectedSpId is the one L2 (if any) whose whole
+  // subtree is pinned open — the same id the left panel's "Sub-processes"
+  // rows select via toggleSpSelection, so clicking either place moves the
+  // same accordion. Only one L2 can be open at a time (there's only one id
+  // to compare against), and reusing toggleSpSelection as the L2 label's
+  // click handler means clicking the already-open one closes it again.
+  const openSpId = state.editorSelectedSpId;
 
   let h = '';
   function emitLine(level, innerHtml){
     h += `<div class="tree-l${level}">${innerHtml}</div>`;
   }
   // A childless node renders as a plain, non-collapsible line — no chevron,
-  // no summary, nothing to hide. A node WITH children is expanded either
-  // because the admin manually toggled it open (state.editorTreeExpanded,
-  // persisted) or because `shouldExpand` says so — which is true only when
-  // this exact node is the currently-selected one at its level (regardless
-  // of whether something deeper is ALSO selected, so the ancestor chain
-  // down to the current selection always stays visible). Selection never
-  // cascades further than that one level: picking a sub-process reveals
-  // its steps, but every step still starts collapsed until picked itself,
-  // and so on down to L4 — one level opens at a time, nothing opens two
-  // levels down in one jump.
-  function collapsibleLine(level, id, shouldExpand, text, childCount, childWord){
+  // no summary, nothing to hide (though it can still take a labelOnClick).
+  // A node WITH children defaults to `forceOpen` (true for every node
+  // nested under the one L2 whose accordion is currently open, all the way
+  // down to L5 in a single jump) unless the admin has explicitly clicked
+  // ITS chevron — editorTreeOverrides then holds that node's own
+  // true/false regardless of what the accordion wants, so a manual click
+  // always visibly flips that single node even while its ancestor's
+  // accordion is forcing everything else open. The override persists
+  // untouched when the accordion moves to a different L2 (only cleared by
+  // opening a fresh process), so it's remembered if this L2 reopens later.
+  function collapsibleLine(level, id, forceOpen, text, childCount, childWord, labelOnClick){
+    const label = labelOnClick ? `<span class="tree-label" onclick="${labelOnClick}">${escapeHtml(text)}</span>` : escapeHtml(text);
     if(childCount===0){
-      emitLine(level, escapeHtml(text));
+      emitLine(level, label);
       return true;
     }
-    const expanded = shouldExpand || state.editorTreeExpanded.has(id);
-    const chevron = `<span class="tree-chevron" onclick="toggleTreeNode('${id}')">${expanded?'▾':'▸'}</span>`;
+    const override = state.editorTreeOverrides.get(id);
+    const expanded = override===undefined ? forceOpen : override;
+    const chevron = `<span class="tree-chevron" onclick="toggleTreeNode('${id}', ${expanded})">${expanded?'▾':'▸'}</span>`;
     const summary = expanded ? '' : `<span class="tree-summary"> · ${childCount} ${childCount===1?childWord:childWord+'s'}</span>`;
-    emitLine(level, `${chevron}${escapeHtml(text)}${summary}`);
+    emitLine(level, `${chevron}${label}${summary}`);
     return expanded;
   }
 
@@ -3583,19 +3594,20 @@ function updateEditorTree(){
     h += `<div class="tree-process"><div class="tree-l1">${escapeHtml(p.l1_name)}</div>`;
     const namedSubprocesses = p.subprocesses.filter(sp=>sp.name.trim());
     namedSubprocesses.forEach(sp=>{
-      const spIsSelected = !!(selSp && selSp.id === sp.id);
+      const isOpen = openSpId === sp.id;
+      // Background only (no border/text-color change) — marks the one open
+      // L2's row plus its entire visible subtree, nothing else.
+      if(isOpen) h += `<div class="tree-highlight-block">`;
       const namedSteps = sp.steps.filter(st=>st.text.trim());
-      const spExpanded = collapsibleLine(2, sp.id, spIsSelected, sp.name, namedSteps.length, 'step');
+      const spExpanded = collapsibleLine(2, sp.id, isOpen, sp.name, namedSteps.length, 'step', `toggleSpSelection('${sp.id}')`);
       if(spExpanded){
         namedSteps.forEach(st=>{
-          const stepIsSelected = !!(selStep && selStep.id === st.id);
           const namedTasks = st.tasks.filter(t=>t.text.trim());
-          const stepExpanded = collapsibleLine(3, st.id, stepIsSelected, st.text, namedTasks.length, 'task');
+          const stepExpanded = collapsibleLine(3, st.id, isOpen, st.text, namedTasks.length, 'task');
           if(stepExpanded){
             namedTasks.forEach(task=>{
-              const taskIsSelected = !!(selTask && selTask.id === task.id);
               const namedWIs = task.work_instructions.filter(w=>w.text.trim());
-              const taskExpanded = collapsibleLine(4, task.id, taskIsSelected, task.text, namedWIs.length, 'work instruction');
+              const taskExpanded = collapsibleLine(4, task.id, isOpen, task.text, namedWIs.length, 'work instruction');
               if(taskExpanded){
                 namedWIs.forEach(wi=>{
                   emitLine(5, escapeHtml(wi.text));
@@ -3605,15 +3617,15 @@ function updateEditorTree(){
           }
         });
       }
+      if(isOpen) h += `</div>`;
     });
     h += `</div>`;
   }
   const treeEl = document.getElementById('treeBody');
   if(treeEl) treeEl.innerHTML = h.trim() ? h : `<div class="tree-empty">Nothing captured yet.</div>`;
 }
-function toggleTreeNode(id){
-  if(state.editorTreeExpanded.has(id)) state.editorTreeExpanded.delete(id);
-  else state.editorTreeExpanded.add(id);
+function toggleTreeNode(id, currentlyExpanded){
+  state.editorTreeOverrides.set(id, !currentlyExpanded);
   updateEditorTree();
 }
 
