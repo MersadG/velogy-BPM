@@ -16,6 +16,7 @@
     --amber: #92400E; --amber-bg: #FFF4E0;
     --mono: 'IBM Plex Mono', Menlo, monospace;
     --level-l2: #4F3CC9; --level-l3: #0D9488; --level-l4: #F2734F; --level-l5: #D4A72C;
+    --stat-l1: #1E3A8A; --stat-l2: #1D4ED8; --stat-l3: #2563EB; --stat-l4: #3B82F6; --stat-l5: #60A5FA;
   }
   *{box-sizing:border-box;}
   html{ overflow-y:scroll; scrollbar-gutter:stable; }
@@ -3525,15 +3526,15 @@ function updateEditorTree(){
   const l4c = p.subprocesses.reduce((n,s)=> n + s.steps.reduce((m,st)=> m + st.tasks.filter(t=>t.text.trim()).length, 0), 0);
   const l5c = p.subprocesses.reduce((n,s)=> n + s.steps.reduce((m,st)=> m + st.tasks.reduce((k,t)=> k + t.work_instructions.filter(w=>w.text.trim()).length, 0), 0), 0);
   const statsEl = document.getElementById('stats');
-  // Each card's top accent + label color echoes that level's tree border-left
-  // color below, so the level→color mapping is shown once, here, instead of
-  // in a separate legend.
+  // A single dark-to-light blue ramp (--stat-l1..l5), separate from the
+  // tree's own per-level border-left accent colors below — these cards are
+  // just a depth/volume overview, not a color legend for the tree.
   if(statsEl) statsEl.innerHTML = `
-    <div class="stat" style="border-top:3px solid var(--gray-400);"><div class="l" style="color:var(--gray-500);">L1</div><div class="n">${l1c}</div></div>
-    <div class="stat" style="border-top:3px solid var(--level-l2);"><div class="l" style="color:var(--level-l2);">L2</div><div class="n">${l2c}</div></div>
-    <div class="stat" style="border-top:3px solid var(--level-l3);"><div class="l" style="color:var(--level-l3);">L3</div><div class="n">${l3c}</div></div>
-    <div class="stat" style="border-top:3px solid var(--level-l4);"><div class="l" style="color:var(--level-l4);">L4</div><div class="n">${l4c}</div></div>
-    <div class="stat" style="border-top:3px solid var(--level-l5);"><div class="l" style="color:var(--level-l5);">L5</div><div class="n">${l5c}</div></div>`;
+    <div class="stat" style="border-top:3px solid var(--stat-l1);"><div class="l" style="color:var(--stat-l1);">L1</div><div class="n">${l1c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--stat-l2);"><div class="l" style="color:var(--stat-l2);">L2</div><div class="n">${l2c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--stat-l3);"><div class="l" style="color:var(--stat-l3);">L3</div><div class="n">${l3c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--stat-l4);"><div class="l" style="color:var(--stat-l4);">L4</div><div class="n">${l4c}</div></div>
+    <div class="stat" style="border-top:3px solid var(--stat-l5);"><div class="l" style="color:var(--stat-l5);">L5</div><div class="n">${l5c}</div></div>`;
 
   // selSp/selStep/selTask mirror renderEditorLeftPanel's own resolution and
   // drive shouldExpand below — they reveal the ancestor chain down to
