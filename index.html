@@ -2302,14 +2302,7 @@ function drillIntoTargetItem(targetItemId){
   if(level === 'l5') return;
   const item = state.compareTargetItems.find(t=>t.id===targetItemId);
   if(!item || !isTargetItemDrillable(item)) return;
-  // Resolved here, not derived later — compareItemsA/B are about to be
-  // replaced with the next level's items by loadCompareLevel(), so this is
-  // the only moment item.source_item_a_id/b_id still resolve correctly.
-  state.comparePath.push({
-    level, targetItem: item,
-    parentLabelA: compareItemLabel('a', item.source_item_a_id),
-    parentLabelB: compareItemLabel('b', item.source_item_b_id)
-  });
+  state.comparePath.push({ level, targetItem: item });
   resetDrillUiState();
   render();
   loadCompareLevel();
@@ -2644,18 +2637,12 @@ function renderCompare(){
   const editable = isAdmin && !finished;
   const nextLevelForFinish = COMPARE_LEVELS[COMPARE_LEVELS.indexOf(level)+1];
   const finishBlocker = (!finished && nextLevelForFinish) ? findFinishBlocker() : null;
-  // Below L2, each column's own title (company name / "Target") no longer
-  // says which item on that side it's actually scoped to — this names the
-  // immediate parent per column, so the two sides' differing items (the
-  // reason this level even needed building) stay visible while working in
-  // it, not just back up in the breadcrumb.
+  // Below L2, "Target" as a column title no longer says which target item
+  // it's actually scoped to — this names the immediate parent, so that
+  // stays visible while working in it, not just back up in the breadcrumb.
   const parentEntry = state.comparePath.length > 1 ? state.comparePath[state.comparePath.length-1] : null;
-  const parentSubtitle = side => {
-    if(!parentEntry) return '';
-    const name = side==='target' ? parentEntry.targetItem.name
-      : side==='a' ? parentEntry.parentLabelA : parentEntry.parentLabelB;
-    return name ? `<div class="compare-col-parent">${escapeHtml(name)}</div>` : '';
-  };
+  const targetParentSubtitle = parentEntry && parentEntry.targetItem.name
+    ? `<div class="compare-col-parent">${escapeHtml(parentEntry.targetItem.name)}</div>` : '';
   return `${renderHeader()}
   <div class="wrap">
     ${headerBlock}
@@ -2674,9 +2661,9 @@ function renderCompare(){
         </div>
       </div>
       <div class="compare-build-columns">
-        <div class="compare-col"><div class="compare-col-title">${escapeHtml(nameA)}</div>${parentSubtitle('a')}${renderCompareSourceColumn('a', editable)}</div>
-        <div class="compare-col compare-col-target"><div class="compare-col-title">Target</div>${parentSubtitle('target')}${renderCompareTargetColumn(editable)}</div>
-        <div class="compare-col"><div class="compare-col-title">${escapeHtml(nameB)}</div>${parentSubtitle('b')}${renderCompareSourceColumn('b', editable)}</div>
+        <div class="compare-col"><div class="compare-col-title">${escapeHtml(nameA)}</div>${renderCompareSourceColumn('a', editable)}</div>
+        <div class="compare-col compare-col-target"><div class="compare-col-title">Target</div>${targetParentSubtitle}${renderCompareTargetColumn(editable)}</div>
+        <div class="compare-col"><div class="compare-col-title">${escapeHtml(nameB)}</div>${renderCompareSourceColumn('b', editable)}</div>
       </div>
       ${renderTargetFlowSection()}
     </div>
