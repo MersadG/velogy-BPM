@@ -409,7 +409,6 @@ let state = {
   compareSourceChildrenA: new Set(),
   compareSourceChildrenB: new Set(),
   compareTargetChildParents: new Set(),
-  compareChildCompletions: new Set(),
   processMappingEnabled: false,
   authError: ''
 };
@@ -603,7 +602,7 @@ async function doSignOut(){
     accessTreeExpanded:{}, accessTreeSelected:null, addAccessLevel:'view', addAccessGrantee:'', addAccessGranteeText:'',
     comparePickerCompanyA:'', comparePickerCompanyB:'', showCompareCreateModal:false, compareSessions:[], expandedCompareSessionId:null, compareSession:null, comparePath:[], compareItemsA:[], compareItemsB:[],
     compareTargetItems:[], compareBuildCompletion:null,
-    compareSourceChildrenA:new Set(), compareSourceChildrenB:new Set(), compareTargetChildParents:new Set(), compareChildCompletions:new Set(),
+    compareSourceChildrenA:new Set(), compareSourceChildrenB:new Set(), compareTargetChildParents:new Set(),
     processMappingEnabled:false,
     authError:'' };
   render();
@@ -1891,16 +1890,14 @@ async function loadCompareLevel(){
 
   const nextLevel = COMPARE_LEVELS[COMPARE_LEVELS.indexOf(level)+1];
   const targetIds = targetItems.map(t=>t.id);
-  const [childrenA, childrenB, targetChildParents, childCompletions] = await Promise.all([
+  const [childrenA, childrenB, targetChildParents] = await Promise.all([
     fetchChildExistenceSet(nextLevel, itemsA.map(i=>i.id)),
     fetchChildExistenceSet(nextLevel, itemsB.map(i=>i.id)),
-    fetchTargetChildParentSet(nextLevel, targetIds),
-    fetchChildCompletionSet(nextLevel, targetIds)
+    fetchTargetChildParentSet(nextLevel, targetIds)
   ]);
   state.compareSourceChildrenA = childrenA;
   state.compareSourceChildrenB = childrenB;
   state.compareTargetChildParents = targetChildParents;
-  state.compareChildCompletions = childCompletions;
   render();
 }
 async function fetchChildExistenceSet(nextLevel, parentIds){
@@ -1917,25 +1914,12 @@ async function fetchTargetChildParentSet(nextLevel, parentTargetIds){
   if(error){ showError(error.message); return new Set(); }
   return new Set((data||[]).map(r=>r.parent_target_item_id));
 }
-async function fetchChildCompletionSet(nextLevel, parentTargetIds){
-  if(!nextLevel || parentTargetIds.length===0) return new Set();
-  const { data, error } = await sb.from('build_completions').select('parent_target_item_id')
-    .eq('level', nextLevel).in('parent_target_item_id', parentTargetIds);
-  if(error){ showError(error.message); return new Set(); }
-  return new Set((data||[]).map(r=>r.parent_target_item_id));
-}
 function isTargetItemDrillable(t){
   if(!t.source_item_a_id && !t.source_item_b_id) return true;
   if(state.compareTargetChildParents.has(t.id)) return true;
   if(t.source_item_a_id && state.compareSourceChildrenA.has(t.source_item_a_id)) return true;
   if(t.source_item_b_id && state.compareSourceChildrenB.has(t.source_item_b_id)) return true;
   return false;
-}
-function findFinishBlocker(){
-  const level = compareCurrentLevel();
-  const nextLevel = COMPARE_LEVELS[COMPARE_LEVELS.indexOf(level)+1];
-  if(!nextLevel) return null;
-  return state.compareTargetItems.find(t => isTargetItemDrillable(t) && !state.compareChildCompletions.has(t.id)) || null;
 }
 /* ---------- Generic drag-and-drop engine (source reorder, target reorder, source-to-target) ----------
    Desktop-only, native HTML5 DnD. All of this runs via direct DOM writes during
@@ -2254,8 +2238,6 @@ async function removeTargetItem(targetItemId){
 }
 async function finishLevel(){
   if(state.compareBuildCompletion) return;
-  const blocker = findFinishBlocker();
-  if(blocker){ toast('Finish the deeper layer for "'+(blocker.name||'(untitled)')+'" first.'); return; }
   const scope = currentBuildScope();
   const payload = {
     session_id: state.compareSession.id, level: scope.level,
@@ -2265,7 +2247,17 @@ async function finishLevel(){
     completed_by: state.profile.id
   };
   const { data, error } = await sb.from('build_completions').insert(payload).select().single();
-  if(error){ showError(error.message); return; }
+  if(error){
+    // A unique-index conflict means someone else's click (or a double
+    // click) already finished this exact scope a moment ago — just adopt
+    // that row instead of showing the admin a raw database error.
+    if(error.code === '23505'){
+      state.compareBuildCompletion = await fetchBuildCompletion(scope);
+      render();
+      return;
+    }
+    showError(error.message); return;
+  }
   state.compareBuildCompletion = data;
   render();
 }
@@ -2281,7 +2273,7 @@ function resetDrillUiState(){
   state.compareItemsA = []; state.compareItemsB = [];
   state.compareTargetItems = []; state.compareBuildCompletion = null;
   state.compareSourceChildrenA = new Set(); state.compareSourceChildrenB = new Set();
-  state.compareTargetChildParents = new Set(); state.compareChildCompletions = new Set();
+  state.compareTargetChildParents = new Set();
 }
 function drillIntoCompareL1(processAId, processBId){
   state.comparePath.push({
@@ -2635,8 +2627,6 @@ function renderCompare(){
   };
   const finished = !!state.compareBuildCompletion;
   const editable = isAdmin && !finished;
-  const nextLevelForFinish = COMPARE_LEVELS[COMPARE_LEVELS.indexOf(level)+1];
-  const finishBlocker = (!finished && nextLevelForFinish) ? findFinishBlocker() : null;
   // Below L2, "Target" as a column title no longer says which target item
   // it's actually scoped to — this names the immediate parent, so that
   // stays visible while working in it, not just back up in the breadcrumb.
@@ -2655,9 +2645,7 @@ function renderCompare(){
           <button class="btn btn-ghost" onclick="compareBreadcrumbTo(${state.comparePath.length-2})">Back</button>
           ${isAdmin ? (finished
             ? `<button class="btn btn-ghost" onclick="reopenLevel()">Reopen this layer</button>`
-            : finishBlocker
-              ? `<button class="btn btn-primary btn-tip" disabled data-tip="Finish ${nextLevelForFinish.toUpperCase()} for &quot;${escapeHtml(finishBlocker.name || '(untitled)')}&quot; first" onmouseenter="positionHelpTooltip(this)">Finish this layer</button>`
-              : `<button class="btn btn-primary" onclick="finishLevel()">Finish this layer</button>`) : ''}
+            : `<button class="btn btn-primary" onclick="finishLevel()">Finish this layer</button>`) : ''}
         </div>
       </div>
       <div class="compare-build-columns">
