@@ -724,13 +724,14 @@ async function openEditor(processId){
   });
   state.editorProcess = sortTree(data);
   // Nothing selected on a fresh open: the left panel starts on its "click a
-  // sub-process" placeholder and the tree's accordion starts fully
-  // collapsed (all L2 rows, nothing below) — both read this same id.
+  // sub-process" placeholder, and the tree starts fully collapsed (all L2
+  // rows, nothing below).
   state.editorSelectedSpId = null;
   state.editorSelectedStepId = null;
   state.editorSelectedTaskId = null;
   state.editingMegaCycle = false;
   state.editorTreeOverrides = new Map();
+  state.editorTreeOpenSpIds = new Set();
   const { data: siblings } = await sb.from('processes').select('id, l1_name').eq('company_id', data.company_id).order('l1_name');
   state.editorSiblingProcesses = siblings || [];
   const { data: canEdit, error: canEditError } = await sb.rpc('can_edit', { target_company: data.company_id, target_process: data.id });
@@ -755,6 +756,10 @@ function toggleSpSelection(spId){
   state.editorSelectedSpId = (state.editorSelectedSpId === spId) ? null : spId;
   state.editorSelectedStepId = null;
   state.editorSelectedTaskId = null;
+  // Exclusive: picking a sub-process here closes anything opened directly
+  // in the tree and opens just this one (or closes the tree entirely if
+  // this click deselected it).
+  state.editorTreeOpenSpIds = state.editorSelectedSpId ? new Set([state.editorSelectedSpId]) : new Set();
   renderEditorLeftPanel();
   updateEditorTree();
   updateEditorBreadcrumb();
@@ -857,6 +862,7 @@ async function lockL2(){
   state.editorProcess.l2_locked = true;
   if(!state.editorSelectedSpId && state.editorProcess.subprocesses.length>0){
     state.editorSelectedSpId = state.editorProcess.subprocesses[0].id;
+    state.editorTreeOpenSpIds = new Set([state.editorSelectedSpId]);
   }
   renderEditor();
 }
@@ -3553,13 +3559,16 @@ function updateEditorTree(){
     <div class="stat" style="border-top:3px solid var(--level-l4);"><div class="l" style="color:var(--level-l4);">L4</div><div class="n">${l4c}</div></div>
     <div class="stat" style="border-top:3px solid var(--level-l5);"><div class="l" style="color:var(--level-l5);">L5</div><div class="n">${l5c}</div></div>`;
 
-  // Accordion: state.editorSelectedSpId is the one L2 (if any) whose whole
-  // subtree is pinned open — the same id the left panel's "Sub-processes"
-  // rows select via toggleSpSelection, so clicking either place moves the
-  // same accordion. Only one L2 can be open at a time (there's only one id
-  // to compare against), and reusing toggleSpSelection as the L2 label's
-  // click handler means clicking the already-open one closes it again.
-  const openSpId = state.editorSelectedSpId;
+  // Which L2s are open in the tree is its own state (editorTreeOpenSpIds,
+  // a Set — more than one can be open at once), independent of the left
+  // panel's single-select editorSelectedSpId. Clicking directly in the
+  // tree (toggleTreeSpOpen) only ever touches this Set, so you can open
+  // several sub-processes' trees side by side without disturbing what's
+  // selected on the left. Clicking a row in the left panel's own
+  // Sub-processes list (toggleSpSelection) goes the other way: it resets
+  // this Set to match that one selection, closing everything else —
+  // exclusive, as before.
+  const openSpIds = state.editorTreeOpenSpIds;
 
   let h = '';
   function emitLine(level, innerHtml){
@@ -3604,12 +3613,13 @@ function updateEditorTree(){
     h += `<div class="tree-process"><div class="tree-l1">${escapeHtml(p.l1_name)}</div>`;
     const namedSubprocesses = p.subprocesses.filter(sp=>sp.name.trim());
     namedSubprocesses.forEach(sp=>{
-      const isOpen = openSpId === sp.id;
-      // Background only (no border/text-color change) — marks the one open
-      // L2's row plus its entire visible subtree, nothing else.
+      const isOpen = openSpIds.has(sp.id);
+      // Background only (no border/text-color change) — marks each open
+      // L2's row plus its entire visible subtree, nothing else. More than
+      // one can carry this at once now.
       if(isOpen) h += `<div class="tree-highlight-block">`;
       const namedSteps = sp.steps.filter(st=>st.text.trim());
-      const spExpanded = collapsibleLine(2, sp.id, isOpen, sp.name, namedSteps.length, 'step', `toggleSpSelection('${sp.id}')`);
+      const spExpanded = collapsibleLine(2, sp.id, isOpen, sp.name, namedSteps.length, 'step', `toggleTreeSpOpen('${sp.id}')`);
       if(spExpanded){
         namedSteps.forEach(st=>{
           const namedTasks = st.tasks.filter(t=>t.text.trim());
@@ -3636,6 +3646,15 @@ function updateEditorTree(){
 }
 function toggleTreeNode(id, currentlyExpanded){
   state.editorTreeOverrides.set(id, !currentlyExpanded);
+  updateEditorTree();
+}
+// Clicking an L2 directly in the tree (label or chevron) is additive —
+// toggles just that one sub-process's membership in the open set, leaving
+// any other already-open ones (and the left panel's own selection) alone,
+// so several sub-processes' trees can be open side by side.
+function toggleTreeSpOpen(spId){
+  if(state.editorTreeOpenSpIds.has(spId)) state.editorTreeOpenSpIds.delete(spId);
+  else state.editorTreeOpenSpIds.add(spId);
   updateEditorTree();
 }
 
